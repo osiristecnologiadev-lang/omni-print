@@ -589,11 +589,11 @@ model AgentToken {
   createdAt  DateTime  @default(now()) @map("created_at")
   revokedAt  DateTime? @map("revoked_at")
 
-  // Set by AgentReleasesController.latest on every version-check call an
-  // agent makes (see agent/internal/updater) - not from /v1/ingest, since an
-  // agent could in principle poll updates on a different cadence than it
-  // polls printers. Purely observational (fleet-version visibility for
-  // PlatformService.listAgentFleet), never used for auth/authorization.
+  // lastSeenVersion: set by AgentReleasesController.latest on every
+  // version-check call (see agent/internal/updater). lastCheckinAt: also
+  // refreshed by AgentAuthGuard on ANY authenticated agent request
+  // (throttled to 5 min) - it drives the panel's Ativo/Inativo badge.
+  // Purely observational, never used for auth/authorization.
   lastSeenVersion String?   @map("last_seen_version")
   lastCheckinAt   DateTime? @map("last_checkin_at")
 

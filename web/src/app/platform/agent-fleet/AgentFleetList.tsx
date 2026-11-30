@@ -3,7 +3,9 @@
 import { useMemo, useState } from 'react';
 import type { AgentFleetEntry } from '@/lib/platform-api';
 
-const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+// Same rule as the customer page badge (TOKEN_STALE_AFTER_MS): lastCheckinAt
+// is refreshed by any agent request, so 2h of silence = really off.
+const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'Todos' },

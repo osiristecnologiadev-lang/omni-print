@@ -52,10 +52,12 @@ function formatDateTime(iso: string, timeZone?: string): string {
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone }).format(new Date(iso));
 }
 
-// A token is only meaningfully "active" if an agent has actually checked in
-// with it recently - auto_update's default check_interval is 6h, so a real
-// live install should never go much past that without being seen again.
-const TOKEN_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+// A token is only meaningfully "active" if an agent has actually contacted
+// the API with it recently. lastCheckinAt is refreshed by ANY agent request
+// (AgentAuthGuard, throttled to 5 min): a live agent polls printers every
+// 30 min and asks for commands every 2 min, so 2h of silence means it is
+// really off (PC off, service stopped, no internet).
+const TOKEN_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 
 function tokenStatusBadge(t: AgentTokenSummary) {
   if (t.revokedAt) return <Badge tone="neutral">Revogado</Badge>;

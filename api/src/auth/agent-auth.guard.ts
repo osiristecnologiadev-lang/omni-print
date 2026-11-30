@@ -40,6 +40,26 @@ export class AgentAuthGuard implements CanActivate {
     req.tenantId = agentToken.tenantId;
     req.customerId = agentToken.customerId ?? null;
     req.agentTokenId = agentToken.id;
+    await this.touchCheckin(agentToken.id, agentToken.lastCheckinAt);
     return true;
   }
+
+  // Any authenticated agent request (ingest, command poll every 2 min, log
+  // upload, version check) proves the agent is alive. lastCheckinAt used to
+  // be set ONLY by the 6-hourly version check, so a real agent whose DNS
+  // happened to fail at those moments (DAC Matriz, 2026-11-30: polling 43
+  // printers all day) showed "Inativo" in the panel. Throttled so the
+  // command loop doesn't write the row every 2 minutes; a failure here never
+  // blocks the request (it's observational only).
+  private async touchCheckin(agentTokenId: string, lastCheckinAt: Date | null) {
+    const now = Date.now();
+    if (lastCheckinAt && now - lastCheckinAt.getTime() < CHECKIN_WRITE_THROTTLE_MS) return;
+    try {
+      await this.prisma.agentToken.update({ where: { id: agentTokenId }, data: { lastCheckinAt: new Date(now) } });
+    } catch {
+      // ignore - see comment above
+    }
+  }
 }
+
+export const CHECKIN_WRITE_THROTTLE_MS = 5 * 60 * 1000;
