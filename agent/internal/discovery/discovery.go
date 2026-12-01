@@ -83,11 +83,11 @@ type Options struct {
 	// NoAutoNetworks turns off sweeping the networks Active Directory and
 	// the routing table name (see autoNetworks) - config.yaml.
 	NoAutoNetworks bool
-	Community       string
-	Port            uint16
-	Concurrency     int
-	ProbeTimeout    time.Duration
-	Delay           time.Duration // pause between each worker's requests
+	Community      string
+	Port           uint16
+	Concurrency    int
+	ProbeTimeout   time.Duration
+	Delay          time.Duration // pause between each worker's requests
 }
 
 // Run sweeps the configured (or auto-detected) ranges and returns every host
@@ -218,6 +218,56 @@ func Run(ctx context.Context, opts Options) []config.Device {
 	candidates := jetdirectCandidates(timedOut, jetdirectScope(nets, neighbours, others), known)
 	found = append(found, jetdirectPrinters(ctx, candidates, opts.Community)...)
 	return found
+}
+
+// SmallRanges keeps the entries of ranges (CIDRs or bare IPs, as typed in
+// the panel) that are small enough for RunTargeted: up to jetdirectSmallNet
+// hosts each - single printers and /24s, never the /16s.
+func SmallRanges(ranges []string) []string {
+	var out []string
+	for _, r := range ranges {
+		nets := parseRanges([]string{r})
+		if len(nets) != 1 {
+			continue
+		}
+		ones, bits := nets[0].Mask.Size()
+		if bits-ones <= 10 && 1<<uint(bits-ones) <= jetdirectSmallNet {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// RunTargeted probes ONLY the given ranges - no own subnet, print servers,
+// Active Directory or neighbours - including the tcp/9100 check for the
+// ones that don't answer SNMP. It is the quick first phase of a sweep: a
+// printer typed into the panel by IP used to wait behind the full sweep,
+// which only reports at the very end (DAC, 2026-12-01: two IPs queued
+// behind 262k addresses = ~4h for an answer that takes seconds).
+func RunTargeted(ctx context.Context, ranges []string, opts Options) []config.Device {
+	nets := parseRanges(ranges)
+	var targets []target
+	for _, n := range nets {
+		hosts := hostsIn(n)
+		log.Printf("discovery: quick check of %s (%d hosts, configured in the panel)", n.String(), len(hosts))
+		extra := make([]target, 0, len(hosts))
+		for _, ip := range hosts {
+			extra = append(extra, target{IP: ip, Community: opts.Community})
+		}
+		targets = mergeTargets(targets, extra)
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	found, counts, _, timedOut := probeAll(ctx, targets, opts)
+	log.Printf("discovery: quick check complete - %d printer(s) answered SNMP, %d host(s) answered SNMP but aren't printers, %d timed out (no reply), %d errored",
+		len(found), counts.notPrinter, counts.timeout, counts.errored)
+	known := map[string]bool{}
+	for _, d := range found {
+		known[d.Host] = true
+	}
+	candidates := jetdirectCandidates(timedOut, nets, known)
+	return append(found, jetdirectPrinters(ctx, candidates, opts.Community)...)
 }
 
 func parseRanges(ranges []string) []*net.IPNet {

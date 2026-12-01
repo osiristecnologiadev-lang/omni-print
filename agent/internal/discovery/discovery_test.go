@@ -1,8 +1,10 @@
 package discovery
 
 import (
+	"context"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestParseRanges(t *testing.T) {
@@ -126,5 +128,37 @@ func TestParseRangesAcceptsBareAddress(t *testing.T) {
 	}
 	if nets[0].String() != "10.80.40.5/32" || len(hostsIn(nets[0])) != 1 {
 		t.Errorf("bare address parsed as %s with %d host(s), want 10.80.40.5/32 with 1", nets[0], len(hostsIn(nets[0])))
+	}
+}
+
+func TestSmallRangesKeepsSingleIPsAndSmallNetsOnly(t *testing.T) {
+	got := SmallRanges([]string{"192.168.0.0/16", "192.168.48.177", "10.0.10.0/24", "172.16.0.0/22", "172.16.0.0/21", "garbage"})
+	want := []string{"192.168.48.177", "10.0.10.0/24", "172.16.0.0/22"}
+	if len(got) != len(want) {
+		t.Fatalf("SmallRanges = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("SmallRanges = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestRunTargetedEmptyIsNoop(t *testing.T) {
+	if got := RunTargeted(context.Background(), nil, Options{}); got != nil {
+		t.Fatalf("RunTargeted(nil) = %v, want nil", got)
+	}
+}
+
+// Only the given address is probed (nothing listens on 127.0.0.1:161/9100
+// here), and it comes back quickly instead of sweeping anything else.
+func TestRunTargetedProbesOnlyGivenAddress(t *testing.T) {
+	start := time.Now()
+	got := RunTargeted(context.Background(), []string{"127.0.0.1"}, Options{Community: "public", ProbeTimeout: 200 * time.Millisecond})
+	if len(got) != 0 {
+		t.Fatalf("RunTargeted found %v on an address with no printer", got)
+	}
+	if time.Since(start) > 15*time.Second {
+		t.Fatalf("RunTargeted took %s for one address", time.Since(start))
 	}
 }

@@ -537,9 +537,10 @@ func (p *program) runDiscovery(ctx context.Context, tc *transport.Client) (found
 	for _, d := range known {
 		knownHosts = append(knownHosts, d.Host)
 	}
-	devices := discovery.Run(ctx, discovery.Options{
+	extra := p.panelRanges(ctx, tc)
+	opts := discovery.Options{
 		Ranges:          p.cfg.Discovery.Ranges,
-		ExtraRanges:     p.panelRanges(ctx, tc),
+		ExtraRanges:     extra,
 		KnownHosts:      knownHosts,
 		NoAutoNeighbors: p.cfg.Discovery.NoAutoNeighbors,
 		NoAutoNetworks:  p.cfg.Discovery.NoAutoNetworks,
@@ -548,7 +549,23 @@ func (p *program) runDiscovery(ctx context.Context, tc *transport.Client) (found
 		Concurrency:     p.cfg.Discovery.Concurrency,
 		ProbeTimeout:    timeout,
 		Delay:           100 * time.Millisecond,
-	})
+	}
+
+	// Quick phase: single IPs / small networks typed in the panel get an
+	// answer in seconds, and are polled right away, instead of waiting for
+	// the full sweep (hours with /16s) that only reports at the end. The
+	// full sweep below still covers them too - MergeDevices dedups by host.
+	if small := discovery.SmallRanges(extra); len(small) > 0 {
+		quick := discovery.RunTargeted(ctx, small, opts)
+		if n := p.addDiscovered(quick); n > 0 {
+			select {
+			case p.discoveryDone <- n:
+			default: // loop hasn't drained the previous one yet - it'll poll anyway
+			}
+		}
+	}
+
+	devices := discovery.Run(ctx, opts)
 	return len(devices), p.addDiscovered(devices)
 }
 
