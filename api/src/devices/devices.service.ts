@@ -4,6 +4,7 @@ import { bucketDeltas, displayPageCount } from '../common/counter.util';
 import { lowestSupplyPercent } from '../common/supplies.util';
 import { forecastSupply, type SupplyReading } from '../common/supply-forecast.util';
 import { DevicePagesService } from '../common/device-pages.service';
+import { totalCounterReadings } from '../common/total-counter-readings';
 import { formatPrinterModel } from '../common/printer-model.util';
 import { cycleContaining, cyclePeriod } from '../common/billing-cycle.util';
 
@@ -291,6 +292,9 @@ export class DevicesService {
       devices.map(async (d) => {
         const p = periodOf(d.customer?.billingCycleDay ?? 1);
         const r = await this.devicePages.pagesInPeriod(d, p.periodStart, p.periodEnd);
+        // Same leituras as the invoice: the total counter when it explains
+        // the pages exactly - see totalCounterReadings.
+        const shown = totalCounterReadings(r);
         return {
           deviceId: d.id,
           deviceName: d.customLabel ?? d.printerName ?? d.name ?? d.host,
@@ -306,10 +310,10 @@ export class DevicesService {
           pages: r.pages,
           monoPages: r.monoPages,
           colorPages: r.colorPages,
-          startReading: r.startReading,
-          endReading: r.endReading,
-          startReadingAt: r.startReadingAt,
-          endReadingAt: r.endReadingAt,
+          startReading: shown.startReading,
+          endReading: shown.endReading,
+          startReadingAt: shown.usedTotalCounter ? r.engineStartReadingAt : r.startReadingAt,
+          endReadingAt: shown.usedTotalCounter ? r.engineEndReadingAt : r.endReadingAt,
           counterReset: r.counterReset,
           usedManualBaseline: r.usedManualBaseline,
         };

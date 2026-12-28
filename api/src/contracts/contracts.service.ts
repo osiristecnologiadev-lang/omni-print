@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { DevicePagesService } from '../common/device-pages.service';
+import { totalCounterReadings } from '../common/total-counter-readings';
 import { allocateUsageRevenue } from '../common/revenue-allocation.util';
 import { BillingPeriod, competenciaKey, cycleContaining, cyclePeriod } from '../common/billing-cycle.util';
 import { CreateContractDto } from './dto/create-contract.dto';
@@ -344,6 +345,9 @@ export class ContractsService {
           engineStartReading,
           engineEndReading,
         } = await this.devicePages.pagesInPeriod(device, periodStart, periodEnd);
+        // Leituras shown on the invoice: the printer's total counter when it
+        // explains `pages` exactly - see totalCounterReadings.
+        const shown = totalCounterReadings({ pages, startReading, endReading, enginePages, engineStartReading, engineEndReading });
         return {
           deviceId: device.id,
           deviceName: device.customLabel ?? device.printerName ?? device.name ?? device.host,
@@ -357,8 +361,12 @@ export class ContractsService {
           // page count, not just the delta on its own. Null when there's no
           // metric at all for the device in/before the period (never polled
           // yet) - the PDF shows "—" for that case rather than a fake 0.
-          startReading,
-          endReading,
+          startReading: shown.startReading,
+          endReading: shown.endReading,
+          // The readings `pages` was actually computed from (the "printed"
+          // counter on most HPs) - kept for audits when they differ above.
+          printedStartReading: startReading,
+          printedEndReading: endReading,
           // True when pagesInPeriod detected a counter drop during the
           // period (device reset/replaced) - pages already account for it
           // correctly, this is purely a transparency flag so whoever reviews

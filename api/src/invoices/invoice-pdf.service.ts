@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'fs';
 import { Injectable } from '@nestjs/common';
 import * as PDFDocument from 'pdfkit';
+import { totalCounterReadings } from '../common/total-counter-readings';
 
 interface InvoicePerDevice {
   deviceId: string;
@@ -11,6 +12,9 @@ interface InvoicePerDevice {
   colorPages?: number;
   startReading?: number | null;
   endReading?: number | null;
+  enginePages?: number | null;
+  engineStartReading?: number | null;
+  engineEndReading?: number | null;
   counterReset?: boolean;
   usedManualBaseline?: boolean;
   usageRevenue?: number;
@@ -258,7 +262,10 @@ export class InvoicePdfService {
         // as the same caveat.
         const marker = `${d.counterReset ? ' *' : ''}${d.usedManualBaseline ? ' †' : ''}`;
         const nameCell = `${d.deviceName}${marker}`;
-        const readingCols = [d.serialNumber || '—', fmtReading(d.startReading), fmtReading(d.endReading)];
+        // Total counter when it explains the pages exactly - also fixes the
+        // display of invoices generated before that rule existed.
+        const shown = totalCounterReadings(d);
+        const readingCols = [d.serialNumber || '—', fmtReading(shown.startReading), fmtReading(shown.endReading)];
         const rowValues = perDeviceBilling
           ? [nameCell, ...readingCols, fmtInt(d.pages), `${d.minimumApplied ? 'franquia ' : ''}${money(d.usageRevenue ?? 0)}`]
           : hasColorSplit
