@@ -8,6 +8,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
+
+	"github.com/gosnmp/gosnmp"
 )
 
 func TestParseWebIdentity(t *testing.T) {
@@ -103,7 +106,9 @@ func TestJetdirectPrintersFindsAPrinterWithoutSNMP(t *testing.T) {
 		scheme string
 		port   int
 	}{{"http", wp}}
-	defer func() { jetdirectPort, webPorts = oldJet, oldWeb }()
+	oldTimeout := jetdirectSNMPTimeout
+	jetdirectSNMPTimeout = 50 * time.Millisecond // nothing answers SNMP here
+	defer func() { jetdirectPort, webPorts, jetdirectSNMPTimeout = oldJet, oldWeb, oldTimeout }()
 
 	devs := jetdirectPrinters(context.Background(), []net.IP{net.ParseIP("127.0.0.1")}, "public")
 	if len(devs) != 1 {
@@ -111,6 +116,51 @@ func TestJetdirectPrintersFindsAPrinterWithoutSNMP(t *testing.T) {
 	}
 	d := devs[0]
 	if !d.NoSNMP || d.WebModel != "HP Color LaserJet Pro MFP 4303fdw" || d.WebSerial != "BRBST4S07W" || d.Host != "127.0.0.1" {
+		t.Fatalf("device = %+v", d)
+	}
+}
+
+// Real case 2026-12-29: DAC's HP CP1515n has SNMP on, but v1 only - the
+// tcp/9100 path must find that instead of adding it as "Sem SNMP".
+func TestJetdirectPrintersUsesSNMPv1WhenThePrinterOnlySpeaksV1(t *testing.T) {
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	go func() {
+		for {
+			c, err := raw.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<html><title>HP Color LaserJet CP1515n   192.168.48.221</title></html>`)
+	}))
+	defer page.Close()
+
+	_, rawPort, _ := net.SplitHostPort(raw.Addr().String())
+	_, webPort, _ := net.SplitHostPort(page.Listener.Addr().String())
+	oldJet, oldWeb, oldSNMP, oldTimeout := jetdirectPort, webPorts, aliveSNMPPort, jetdirectSNMPTimeout
+	jetdirectPort, _ = strconv.Atoi(rawPort)
+	wp, _ := strconv.Atoi(webPort)
+	webPorts = []struct {
+		scheme string
+		port   int
+	}{{"http", wp}}
+	aliveSNMPPort = startPickyAgent(t, gosnmp.Version1, "public")
+	jetdirectSNMPTimeout = 150 * time.Millisecond
+	defer func() { jetdirectPort, webPorts, aliveSNMPPort, jetdirectSNMPTimeout = oldJet, oldWeb, oldSNMP, oldTimeout }()
+
+	devs := jetdirectPrinters(context.Background(), []net.IP{net.ParseIP("127.0.0.1")}, "public")
+	if len(devs) != 1 {
+		t.Fatalf("devices = %+v", devs)
+	}
+	d := devs[0]
+	if d.NoSNMP || !d.SNMPv1 || d.Community != "public" || d.Host != "127.0.0.1" {
 		t.Fatalf("device = %+v", d)
 	}
 }

@@ -33,6 +33,10 @@ import (
 // jetdirectPort is a var only so tests can point it at a local listener.
 var jetdirectPort = 9100
 
+// jetdirectSNMPTimeout is how long each v1/other-community SNMP retry waits
+// on a printer the tcp/9100 check found (a var so tests can shorten it).
+var jetdirectSNMPTimeout = 1500 * time.Millisecond
+
 const (
 	jetdirectDialTimeout  = 800 * time.Millisecond
 	jetdirectConcurrency  = 64
@@ -217,9 +221,10 @@ func jetdirectPrinters(ctx context.Context, candidates []net.IP, community strin
 	}
 	start := time.Now()
 	type result struct {
-		ip  net.IP
-		id  webIdentity
-		web bool
+		ip     net.IP
+		id     webIdentity
+		web    bool
+		access *config.Device // answered SNMP another way (v1 / other community)
 	}
 	jobs := make(chan net.IP)
 	results := make(chan result)
@@ -236,7 +241,18 @@ func jetdirectPrinters(ctx context.Context, candidates []net.IP, community strin
 				}
 				conn.Close()
 				id, ok := identifyWeb(ctx, ip)
-				results <- result{ip: ip, id: id, web: ok}
+				r := result{ip: ip, id: id, web: ok}
+				// Silent to the sweep's v2c/community doesn't mean no SNMP:
+				// found for real 2026-12-29, DAC's HP CP1515n has SNMP on,
+				// but v1 only ("Versão SNMP: v1" on its own network page),
+				// so it sat as "Sem SNMP" with no counter for two months.
+				// Same fallback the named-target path already uses.
+				if ok && !id.Label {
+					if d, found := findSNMPAccess(target{IP: ip, Community: community}, jetdirectSNMPTimeout); found {
+						r.access = &d
+					}
+				}
+				results <- r
 			}
 		}()
 	}
@@ -262,6 +278,17 @@ func jetdirectPrinters(ctx context.Context, candidates []net.IP, community strin
 		switch {
 		case !r.web:
 			log.Printf("discovery: %s accepts tcp/%d but its web page doesn't say it's a printer - not added", r.ip, jetdirectPort)
+		case r.access != nil:
+			version := "v2c"
+			if r.access.SNMPv1 {
+				version = "v1"
+			}
+			log.Printf("discovery: %s (%q) answers SNMP %s community %q - polling it that way", r.ip, r.id.Model, version, r.access.Community)
+			d := *r.access
+			if r.id.Model != "" {
+				d.Name = r.id.Model
+			}
+			devices = append(devices, d)
 		case r.id.Label:
 			log.Printf("discovery: %s is a label printer without SNMP (%q) - not added", r.ip, r.id.Model)
 		default:
