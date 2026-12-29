@@ -765,6 +765,15 @@ model Device {
   // (SE's HP 4103 BRBSQ9D0GW, 2026-09): its split only appeared later and
   // reads below the engine-counter baseline the tenant bills from.
   billEngineCounter       Boolean   @default(false) @map("bill_engine_counter")
+  // Read by hand, not by an agent: a printer no agent can reach (USB on a
+  // PC without the agent, off the network) whose counter the customer sends
+  // every month (Cartório, 2026-12: 6 of 26). Each typed reading is stored
+  // as an ordinary metrics row (online, pageCount, raw.source = "manual"),
+  // so billing (DevicePagesService) needs nothing special. host is
+  // "manual:<serial>" so no agent report can ever match it by address; if an
+  // agent later reports the same serial, ingest turns this off (and bills
+  // the total counter, the one the typed readings were).
+  manualReadings          Boolean   @default(false) @map("manual_readings")
   // "Revisar": set by ingest on a NEW device the agent found outside its
   // own network (agent >= v0.1.21 reports outside_agent_network) - such a
   // device is created already billingExcluded, because on a network shared

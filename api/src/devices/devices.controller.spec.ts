@@ -23,6 +23,7 @@ describe('DevicesController audit logging', () => {
     auditLog = { log: jest.fn() };
     controller = new DevicesController(
       devicesService as unknown as DevicesService,
+      {} as never,
       auditLog as unknown as AuditLogService,
     );
   });

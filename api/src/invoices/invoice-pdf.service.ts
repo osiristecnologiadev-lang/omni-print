@@ -17,6 +17,7 @@ interface InvoicePerDevice {
   engineEndReading?: number | null;
   counterReset?: boolean;
   usedManualBaseline?: boolean;
+  manualReadings?: boolean;
   usageRevenue?: number;
   minimumApplied?: boolean;
 }
@@ -260,7 +261,7 @@ export class InvoicePdfService {
         // entered starting reading (monitoring started after the period
         // began) - same reasoning, different marker so the two don't read
         // as the same caveat.
-        const marker = `${d.counterReset ? ' *' : ''}${d.usedManualBaseline ? ' †' : ''}`;
+        const marker = `${d.counterReset ? ' *' : ''}${d.usedManualBaseline ? ' †' : ''}${d.manualReadings ? ' ‡' : ''}`;
         const nameCell = `${d.deviceName}${marker}`;
         // Total counter when it explains the pages exactly - also fixes the
         // display of invoices generated before that rule existed.
@@ -294,6 +295,16 @@ export class InvoicePdfService {
         .fontSize(7.5)
         .fillColor(MUTED)
         .text('† leitura anterior informada manualmente (monitoramento começou depois do início do período).', left, y, {
+          width: contentWidth,
+        });
+      y = doc.y + 4;
+    }
+    if (perDevice.some((d) => d.manualReadings)) {
+      doc
+        .font('Helvetica')
+        .fontSize(7.5)
+        .fillColor(MUTED)
+        .text('‡ leitura manual - contador informado pelo cliente (impressora sem monitoramento automático).', left, y, {
           width: contentWidth,
         });
       y = doc.y + 4;

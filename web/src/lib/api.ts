@@ -69,6 +69,41 @@ export function updateCustomer(
 
 // Replaces the whole list. The API normalizes/validates each entry and
 // answers 400 with a Portuguese message naming the first bad one.
+// --- Printers read by hand (Device.manualReadings) ------------------------
+
+// `day` is the day the counter was read (YYYY-MM-DD) - the API stores it so
+// the closing day's reading closes the period that ends the day before.
+export interface ManualReading {
+  id: string;
+  day: string;
+  collectedAt: string;
+  pageCount: number;
+  enteredBy: string | null;
+}
+
+export function createManualDevice(input: {
+  customerId: string;
+  serialNumber: string;
+  model?: string;
+  customLabel?: string;
+  pageCount: number;
+  day: string;
+}): Promise<Device> {
+  return apiMutate<Device>('/v1/devices/manual', 'POST', input);
+}
+
+export function listManualReadings(deviceId: string): Promise<ManualReading[]> {
+  return apiFetch<ManualReading[]>(`/v1/devices/${deviceId}/manual-readings`);
+}
+
+export function addManualReading(deviceId: string, pageCount: number, day: string): Promise<{ id: string; day: string; pageCount: number }> {
+  return apiMutate(`/v1/devices/${deviceId}/manual-readings`, 'POST', { pageCount, day });
+}
+
+export function deleteManualReading(deviceId: string, readingId: string): Promise<void> {
+  return apiDelete(`/v1/devices/${deviceId}/manual-readings/${readingId}`);
+}
+
 export function updateCustomerDiscoveryRanges(customerId: string, ranges: string[]): Promise<Customer> {
   return apiMutate<Customer>(`/v1/customers/${customerId}/discovery-ranges`, 'PUT', { ranges });
 }
@@ -398,6 +433,9 @@ export interface Device {
   colorPagePriceOverride: string | null;
   // Bill by the total engine counter even when a printed split exists.
   billEngineCounter: boolean;
+  // Read by hand: no agent reaches it, its counter is typed in each month
+  // from what the customer sends - see the API's Device.manualReadings.
+  manualReadings: boolean;
   firstSeenAt: string;
   lastSeenAt: string;
   latestMetric: LatestMetric | null;
@@ -1510,6 +1548,9 @@ export interface ContractOverviewRow {
   devicesToReview: number;
   // Billed printers with no page counter read in the last 3 days.
   devicesWithoutReading: number;
+  // Hand-read printers still missing the closing reading of the period that
+  // just closed (its invoice waits for them - see the API's overview).
+  manualReadingsPending: Array<{ id: string; label: string }>;
   // Most recent non-cancelled invoice.
   lastInvoice: {
     id: string;

@@ -41,7 +41,8 @@ import { Banner } from '@/components/Banner';
 import { Badge } from '@/components/Badge';
 import { SupplyForecastFacts } from '@/components/SupplyForecastFacts';
 import { DeviceFleetTable } from '@/components/DeviceFleetTable';
-import { deriveCurrentHealth } from '@/lib/health';
+import { ManualReadingsPanel } from './ManualReadingsPanel';
+import { deviceHealth } from '@/lib/health';
 
 const fieldClass =
   'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-accent';
@@ -197,6 +198,23 @@ export default async function CustomerPage(props: PageProps<'/customers/[id]'>) 
     getViewerTimeZone(),
   ]);
   const customerDevices = devices.filter((d) => d.customerId === id);
+  const canEditDevices = hasPermission(access, 'devices');
+  const manualDevices = customerDevices
+    .filter((d) => d.manualReadings)
+    .map((d) => {
+      const m = d.latestMetric;
+      return {
+        id: d.id,
+        label: d.customLabel ?? d.printerName ?? d.name ?? d.serialNumber ?? d.host,
+        serialNumber: d.serialNumber,
+        billingExcluded: d.billingExcluded,
+        // Stored at the last second of the day before - see the API's
+        // readingInstant - so +1s gives back the day it was read.
+        lastDay: m ? new Date(new Date(m.collected_at).getTime() + 1000).toISOString().slice(0, 10) : null,
+        lastCount: m?.page_count ? Number(m.page_count) : null,
+      };
+    });
+  const todayLocal = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const customerUsers = users.filter((u) => u.customerId === id);
   const customerLowSupplies = lowSupplies.filter((s) => s.customerId === id);
   const boundRevokeToken = revokeTokenAction.bind(null, id);
@@ -701,6 +719,14 @@ export default async function CustomerPage(props: PageProps<'/customers/[id]'>) 
 
       {tab === 'impressoras' && (
       <div>
+        {canEditDevices && (manualDevices.length > 0 || hasPermission(access, 'contracts')) && (
+          <ManualReadingsPanel
+            customerId={id}
+            devices={manualDevices}
+            today={todayLocal}
+            canCreate={hasPermission(access, 'contracts')}
+          />
+        )}
         <h2 className="mb-3 text-sm font-medium text-ink">Impressoras deste cliente</h2>
         {customerDevices.length === 0 ? (
           <p className="rounded-xl border border-dashed border-line p-5 text-sm text-ink-faint">
@@ -708,7 +734,7 @@ export default async function CustomerPage(props: PageProps<'/customers/[id]'>) 
           </p>
         ) : (
           <DeviceFleetTable
-            devices={customerDevices.map((d) => ({ ...d, health: deriveCurrentHealth(d.latestMetric) }))}
+            devices={customerDevices.map((d) => ({ ...d, health: deviceHealth(d) }))}
             isTenantWide={false}
             revenueByDeviceId={
               // Omitted (no column) when there's no active contract, or the

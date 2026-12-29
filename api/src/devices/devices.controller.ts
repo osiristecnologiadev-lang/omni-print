@@ -1,18 +1,84 @@
-import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { UserAuthGuard } from '../auth/user-auth.guard';
 import { SubscriptionGuard } from '../subscription/subscription.guard';
 import { assertPermission } from '../auth/permissions.util';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { DevicesService } from './devices.service';
 import { UpdateDeviceDto } from './dto/update-device.dto';
+import { ManualReadingsService } from './manual-readings.service';
+import { AddManualReadingDto, CreateManualDeviceDto } from './dto/manual-readings.dto';
 
 @UseGuards(UserAuthGuard, SubscriptionGuard)
 @Controller('v1')
 export class DevicesController {
   constructor(
     private readonly devicesService: DevicesService,
+    private readonly manualReadings: ManualReadingsService,
     private readonly auditLog: AuditLogService,
   ) {}
+
+  // Printers read by hand - see Device.manualReadings. Registering one puts
+  // it straight into billing, so it needs the contracts permission too.
+  @Post('devices/manual')
+  async createManual(@Req() req: any, @Body() dto: CreateManualDeviceDto) {
+    assertPermission(req, 'devices');
+    assertPermission(req, 'contracts');
+    const device = await this.manualReadings.createDevice(req.tenantId, dto, req.userEmail);
+    await this.auditLog.log({
+      tenantId: req.tenantId,
+      actorType: 'USER',
+      actorId: req.userId,
+      actorLabel: req.userEmail,
+      action: 'device.create_manual',
+      targetType: 'Device',
+      targetId: device.id,
+      targetLabel: device.customLabel ?? device.name ?? device.serialNumber ?? device.host,
+      metadata: { customerId: dto.customerId, serialNumber: device.serialNumber, pageCount: dto.pageCount, day: dto.day },
+    });
+    return device;
+  }
+
+  @Get('devices/:id/manual-readings')
+  listManualReadings(@Req() req: any, @Param('id') id: string) {
+    assertPermission(req, 'devices');
+    return this.manualReadings.list(req.tenantId, req.customerId, id);
+  }
+
+  @Post('devices/:id/manual-readings')
+  async addManualReading(@Req() req: any, @Param('id') id: string, @Body() dto: AddManualReadingDto) {
+    assertPermission(req, 'devices');
+    const { device, reading } = await this.manualReadings.add(req.tenantId, req.customerId, id, dto, req.userEmail);
+    await this.auditLog.log({
+      tenantId: req.tenantId,
+      actorType: 'USER',
+      actorId: req.userId,
+      actorLabel: req.userEmail,
+      action: 'device.add_manual_reading',
+      targetType: 'Device',
+      targetId: device.id,
+      targetLabel: device.customLabel ?? device.name ?? device.serialNumber ?? device.host,
+      metadata: reading,
+    });
+    return reading;
+  }
+
+  @Delete('devices/:id/manual-readings/:readingId')
+  async removeManualReading(@Req() req: any, @Param('id') id: string, @Param('readingId') readingId: string) {
+    assertPermission(req, 'devices');
+    const { device, reading } = await this.manualReadings.remove(req.tenantId, req.customerId, id, readingId);
+    await this.auditLog.log({
+      tenantId: req.tenantId,
+      actorType: 'USER',
+      actorId: req.userId,
+      actorLabel: req.userEmail,
+      action: 'device.remove_manual_reading',
+      targetType: 'Device',
+      targetId: device.id,
+      targetLabel: device.customLabel ?? device.name ?? device.serialNumber ?? device.host,
+      metadata: reading,
+    });
+    return reading;
+  }
 
   @Get('devices')
   async list(@Req() req: any) {

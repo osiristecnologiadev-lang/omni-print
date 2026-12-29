@@ -109,3 +109,14 @@ export function deriveCurrentHealth(metric: LatestMetric | Metric | null | undef
   }
   return deriveHealth(metric);
 }
+
+// A device's badge in lists and on its page: deriveCurrentHealth, except for
+// a printer read by hand (Device.manualReadings) - its last reading is
+// weeks old by design and carries no status, so "Sem leitura há 20d" or
+// "OK" would both be wrong.
+export function deviceHealth(device: { manualReadings?: boolean; latestMetric: LatestMetric | Metric | null | undefined }, now = Date.now()): Health {
+  if (device.manualReadings) {
+    return { tone: 'neutral', label: 'Leitura manual' };
+  }
+  return deriveCurrentHealth(device.latestMetric, now);
+}

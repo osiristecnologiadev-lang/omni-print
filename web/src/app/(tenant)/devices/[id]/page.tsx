@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { HelpTip } from '@/components/HelpTip';
 import { notFound } from 'next/navigation';
 import {
+  listManualReadings,
   getDevice,
   getDeviceMetrics,
   getDevicePageTrend,
@@ -16,16 +17,18 @@ import {
 } from '@/lib/api';
 import { displayPageCount, engineDisplayPageCount } from '@/lib/pages';
 import { deviceAddressLabel, printerModelLabel } from '@/lib/printer-model';
-import { deriveCurrentHealth, deriveHealth } from '@/lib/health';
+import { deriveHealth, deviceHealth } from '@/lib/health';
 import { StatusBadge } from '@/components/StatusBadge';
 import { SupplyBar } from '@/components/SupplyBar';
 import { SupplyForecastFacts } from '@/components/SupplyForecastFacts';
 import { Panel, PanelSection } from '@/components/Panel';
 import { SubmitButton } from '@/components/SubmitButton';
 import { Banner } from '@/components/Banner';
+import { ConfirmSubmit } from '@/components/ConfirmSubmit';
 import { TrendChart } from '@/components/TrendChart';
 import {
   assignCustomerAction,
+  deleteManualReadingAction,
   updateBillingExcludedAction,
   updateBillingTermsAction,
   updateLabelAction,
@@ -83,6 +86,8 @@ export default async function DevicePage(props: PageProps<'/devices/[id]'>) {
   const billingSaved = searchParams?.billingSaved === '1';
   const billingError = searchParams?.billingError === '1';
   const billingTermsSaved = searchParams?.billingTermsSaved === '1';
+  const readingDeleted = searchParams?.readingDeleted === '1';
+  const readingError = searchParams?.readingError;
 
   const device = await getDevice(id);
   if (!device) {
@@ -98,6 +103,7 @@ export default async function DevicePage(props: PageProps<'/devices/[id]'>) {
     getDeviceCurrentMonthPages(id),
     getViewerTimeZone(),
   ]);
+  const manualReadings = device.manualReadings ? await listManualReadings(id) : [];
   const forecastByDescription = new Map(supplyForecast.map((f) => [f.description, f]));
   const isTenantWide = session != null && !session.customerId;
   const customers = isTenantWide ? await getCustomers() : [];
@@ -115,7 +121,7 @@ export default async function DevicePage(props: PageProps<'/devices/[id]'>) {
     .filter((p): p is { date: string; percent: number } => p.percent != null)
     .map((p) => ({ label: formatShortDate(p.date), value: p.percent }));
 
-  const health = deriveCurrentHealth(device.latestMetric);
+  const health = deviceHealth(device);
   const latest = metrics[0];
   const boundAssignCustomer = assignCustomerAction.bind(null, device.id);
   const boundUpdateLabel = updateLabelAction.bind(null, device.id);
@@ -144,6 +150,14 @@ export default async function DevicePage(props: PageProps<'/devices/[id]'>) {
         </Banner>
       )}
       {billingTermsSaved && <Banner tone="success" className="mt-4">Condições de cobrança da impressora salvas.</Banner>}
+      {readingDeleted && <Banner tone="success" className="mt-4">Leitura apagada.</Banner>}
+      {readingError && (
+        <Banner tone="error" className="mt-4">
+          {readingError === 'only'
+            ? 'Esta é a única leitura da impressora - lance a leitura certa antes de apagar esta.'
+            : 'Não foi possível apagar a leitura. Tente novamente.'}
+        </Banner>
+      )}
       {billingError && (
         <Banner tone="error" className="mt-4">
           Não foi possível alterar o faturamento desta impressora. É preciso ter a permissão de contratos.
@@ -191,6 +205,57 @@ export default async function DevicePage(props: PageProps<'/devices/[id]'>) {
         </div>
         <StatusBadge health={health} />
       </header>
+
+      {device.manualReadings && (
+        <PanelSection
+          title="Leituras manuais"
+          hint="Esta impressora não é lida por agente: o contador é informado pelo cliente e lançado na página do cliente (aba Impressoras)."
+          className="mb-6"
+        >
+          <div className="px-5 pt-3">
+            {device.customerId && (
+              <Link href={`/customers/${device.customerId}?tab=impressoras`} className="text-sm text-accent hover:underline">
+                Lançar nova leitura →
+              </Link>
+            )}
+          </div>
+          <table className="mt-2 w-full text-sm">
+            <thead>
+              <tr className="border-b border-line text-left text-xs text-ink-faint">
+                <th className="px-5 py-2 font-medium">Dia da leitura</th>
+                <th className="px-5 py-2 font-medium">Contador</th>
+                <th className="px-5 py-2 font-medium">Lançada por</th>
+                <th className="px-5 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {manualReadings.map((r) => {
+                const [y, m, d] = r.day.split('-');
+                return (
+                  <tr key={r.id} className="border-b border-line last:border-0">
+                    <td className="px-5 py-2 text-ink">{`${d}/${m}/${y}`}</td>
+                    <td className="px-5 py-2 text-ink">{integer.format(r.pageCount)}</td>
+                    <td className="px-5 py-2 text-ink-soft">{r.enteredBy ?? '—'}</td>
+                    <td className="px-5 py-2 text-right">
+                      {isTenantWide && manualReadings.length > 1 && (
+                        <form action={deleteManualReadingAction.bind(null, device.id, r.id)}>
+                          <ConfirmSubmit
+                            label="Apagar"
+                            size="sm"
+                            question={`Apagar a leitura de ${d}/${m}/${y} (${integer.format(r.pageCount)})? A cobrança passa a usar as outras leituras.`}
+                            confirmLabel="Sim, apagar leitura"
+                            pendingLabel="Apagando..."
+                          />
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </PanelSection>
+      )}
 
       {/* Usability review 2026-11-10: apelido and cliente used to be two
           cramped inline forms under the title. One small panel, labelled. */}

@@ -13,7 +13,7 @@ import {
   getViewerAccess,
 } from '@/lib/api';
 import { hasPermission } from '@/lib/permissions';
-import { deriveCurrentHealth } from '@/lib/health';
+import { deviceHealth } from '@/lib/health';
 import { Badge, type BadgeTone } from '@/components/Badge';
 import { Button } from '@/components/Button';
 import { DeviceFleetTable } from '@/components/DeviceFleetTable';
@@ -97,7 +97,7 @@ export default async function DashboardPage() {
   const hasAlerts = !!alerts && (alerts.expiringContracts.length > 0 || alerts.overdueInvoices.length > 0);
   const trendData = pageTrend.map((p) => ({ label: formatShortDate(p.date), value: p.pages }));
 
-  const healths = devices.map((d) => deriveCurrentHealth(d.latestMetric));
+  const healths = devices.map((d) => deviceHealth(d));
   const criticalCount = healths.filter((h) => h.tone === 'critical').length;
   const warningCount = healths.filter((h) => h.tone === 'warning').length;
   const okCount = devices.length - criticalCount - warningCount;
@@ -346,7 +346,7 @@ export default async function DashboardPage() {
         )
       ) : (
         <DeviceFleetTable
-          devices={devices.map((d) => ({ ...d, health: deriveCurrentHealth(d.latestMetric) }))}
+          devices={devices.map((d) => ({ ...d, health: deviceHealth(d) }))}
           isTenantWide={isTenantWide}
         />
       )}

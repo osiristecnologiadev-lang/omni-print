@@ -152,6 +152,18 @@ export class IngestService {
       // Never overwrite an existing device's customerId here - once set (by
       // this same token-based tagging, or by an admin's manual reassignment
       // in the dashboard), later ingests shouldn't silently move it back.
+      if (device.manualReadings) {
+        // A printer that was read by hand is now reached by an agent (the
+        // customer installed one on the PC it's plugged into): the agent
+        // takes over. The typed readings were the total counter, so keep
+        // billing that one - the agent's "pages printed" split would start
+        // a new, lower series and the first period would bill nonsense.
+        this.logger.log(`device ${device.id} (serial ${device.serialNumber}) was read by hand - an agent reports it now, switching to agent readings`);
+        return this.prisma.device.update({
+          where: { id: device.id },
+          data: { ...data, manualReadings: false, billEngineCounter: true },
+        });
+      }
       return this.prisma.device.update({ where: { id: device.id }, data });
     }
 

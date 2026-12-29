@@ -5,6 +5,7 @@ import { parseBRNumber } from '@/lib/br-number';
 import { redirect } from 'next/navigation';
 import {
   assignDeviceCustomer,
+  deleteManualReading,
   updateDeviceBillingExcluded,
   updateDeviceBillingTerms,
   updateDeviceLabel,
@@ -98,4 +99,17 @@ export async function updateBillingTermsAction(deviceId: string, formData: FormD
   revalidatePath(`/devices/${deviceId}`);
   revalidatePath('/customers');
   redirect(`/devices/${deviceId}?billingTermsSaved=1`);
+}
+
+// Printers read by hand: take back a reading typed in wrong (the API keeps
+// at least one - see ManualReadingsService.remove).
+export async function deleteManualReadingAction(deviceId: string, readingId: string) {
+  try {
+    await deleteManualReading(deviceId, readingId);
+  } catch (err) {
+    const only = err instanceof Error && err.message.includes('failed: 400');
+    redirect(`/devices/${deviceId}?readingError=${only ? 'only' : '1'}`);
+  }
+  revalidatePath(`/devices/${deviceId}`);
+  redirect(`/devices/${deviceId}?readingDeleted=1`);
 }

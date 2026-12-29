@@ -319,6 +319,16 @@ export class InvoicesService {
     for (const customer of customers) {
       const { year, month } = lastClosedCycle(now, customer.billingCycleDay);
       try {
+        // Printers read by hand: the customer sends their counters a few
+        // days after closing, and an invoice is frozen once generated - so
+        // wait for the readings instead of billing them 0 pages. Fechamento
+        // shows what's missing; "Gerar fatura" in the panel still works.
+        const { periodStart, periodEnd } = await this.contractsService.periodFor(customer, year, month);
+        const missing = await this.contractsService.manualReadingsMissing(customer.id, periodStart, periodEnd);
+        if (missing.length) {
+          this.logger.log(`customer ${customer.id} ${year}-${month}: waiting for ${missing.length} manual reading(s) before generating the invoice`);
+          continue;
+        }
         await this.generate(customer.tenantId, customer.id, year, month);
       } catch (err) {
         if (err instanceof NotFoundException) {

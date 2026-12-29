@@ -42,7 +42,8 @@ export default async function ClosingPage() {
     .filter((r) => r.contract && r.current)
     .sort((a, b) => closingDate(a)!.getTime() - closingDate(b)!.getTime());
 
-  const withIssues = rows.filter((r) => r.devicesToReview > 0 || r.devicesWithoutReading > 0);
+  const manualPending = (r: (typeof rows)[number]) => r.manualReadingsPending?.length ?? 0;
+  const withIssues = rows.filter((r) => r.devicesToReview > 0 || r.devicesWithoutReading > 0 || manualPending(r) > 0);
 
   return (
     <main className="mx-auto max-w-6xl px-6 py-10">
@@ -59,7 +60,7 @@ export default async function ClosingPage() {
           <p className="mt-1 text-xs">
             <strong>Sem leitura há 3+ dias:</strong> a impressora entra na fatura com a última leitura que existir - confira se o
             computador do agente e a impressora estão ligados. <strong>Para revisar:</strong> impressoras novas que ainda não
-            entram na cobrança até alguém confirmar na página delas.
+            entram na cobrança até alguém confirmar na página delas. <strong>Leitura manual pendente:</strong> impressoras sem agente cujo contador o cliente ainda não mandou - lance na aba Impressoras do cliente; a fatura só sai depois.
           </p>
         </div>
       ) : (
@@ -133,12 +134,20 @@ export default async function ClosingPage() {
                               <Badge tone="critical">{r.devicesWithoutReading} sem leitura há 3+ dias</Badge>
                             </Link>
                           )}
+                          {manualPending(r) > 0 && (
+                            <Link
+                              href={`/customers/${r.customerId}?tab=impressoras`}
+                              title={`Falta o contador de: ${r.manualReadingsPending.map((d) => d.label).join(', ')}. A fatura espera essas leituras.`}
+                            >
+                              <Badge tone="critical">{manualPending(r)} leitura{manualPending(r) === 1 ? '' : 's'} manual pendente{manualPending(r) === 1 ? '' : 's'}</Badge>
+                            </Link>
+                          )}
                           {r.devicesToReview > 0 && (
                             <Link href={`/customers/${r.customerId}?tab=impressoras`}>
                               <Badge tone="warning">{r.devicesToReview} para revisar</Badge>
                             </Link>
                           )}
-                          {r.devicesWithoutReading === 0 && r.devicesToReview === 0 && <span className="text-xs text-ink-faint">nenhuma</span>}
+                          {r.devicesWithoutReading === 0 && r.devicesToReview === 0 && manualPending(r) === 0 && <span className="text-xs text-ink-faint">nenhuma</span>}
                         </div>
                       </td>
                       <td className="py-3 pr-4">

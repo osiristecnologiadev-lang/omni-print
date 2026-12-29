@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { DevicePagesService } from '../common/device-pages.service';
 import { totalCounterReadings } from '../common/total-counter-readings';
 import { allocateUsageRevenue } from '../common/revenue-allocation.util';
-import { BillingPeriod, competenciaKey, cycleContaining, cyclePeriod } from '../common/billing-cycle.util';
+import { BillingPeriod, competenciaKey, cycleContaining, cyclePeriod, lastClosedCycle } from '../common/billing-cycle.util';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 
@@ -242,7 +242,7 @@ export class ContractsService {
         name: true,
         billingCycleDay: true,
         contracts: { where: { status: 'ACTIVE' }, orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }], take: 1 },
-        devices: { select: { id: true, billingExcluded: true, reviewPending: true } },
+        devices: { select: { id: true, billingExcluded: true, reviewPending: true, manualReadings: true } },
         invoices: {
           where: { status: { not: 'CANCELLED' } },
           orderBy: { periodEnd: 'desc' },
@@ -256,7 +256,9 @@ export class ContractsService {
     // closing would use a stale reading for them (agent PC off, printer
     // off, network change...).
     const since = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
-    const billedIds = customers.flatMap((c) => c.devices.filter((d) => !d.billingExcluded).map((d) => d.id));
+    // Printers read by hand are never "fresh" between closings - they get
+    // their own warning below (manualReadingsPending) instead.
+    const billedIds = customers.flatMap((c) => c.devices.filter((d) => !d.billingExcluded && !d.manualReadings).map((d) => d.id));
     const fresh = billedIds.length
       ? await this.prisma.metric.groupBy({
           by: ['deviceId'],
@@ -271,7 +273,22 @@ export class ContractsService {
         const devicesBilled = c.devices.filter((d) => !d.billingExcluded).length;
         const devicesExcluded = c.devices.length - devicesBilled;
         const devicesToReview = c.devices.filter((d) => d.reviewPending).length;
-        const devicesWithoutReading = c.devices.filter((d) => !d.billingExcluded && !freshIds.has(d.id)).length;
+        const devicesWithoutReading = c.devices.filter((d) => !d.billingExcluded && !d.manualReadings && !freshIds.has(d.id)).length;
+        // Hand-read printers still missing the closing reading of the
+        // period that just closed, while its invoice isn't generated yet
+        // (the nightly cron waits for them - see InvoicesService).
+        let manualReadingsPending: Array<{ id: string; label: string }> = [];
+        if (contract && c.devices.some((d) => d.manualReadings && !d.billingExcluded)) {
+          const closed = lastClosedCycle(now, c.billingCycleDay);
+          const { periodStart, periodEnd } = await this.periodFor(c, closed.year, closed.month);
+          const invoiced = await this.prisma.invoice.findFirst({
+            where: { customerId: c.id, periodStart, status: { not: 'CANCELLED' } },
+            select: { id: true },
+          });
+          if (!invoiced) {
+            manualReadingsPending = await this.manualReadingsMissing(c.id, periodStart, periodEnd);
+          }
+        }
         let current: { periodStart: string; periodEnd: string; totalDue: number; totalPages: number } | null = null;
         if (contract) {
           const { year, month } = cycleContaining(now, c.billingCycleDay);
@@ -293,11 +310,35 @@ export class ContractsService {
           devicesExcluded,
           devicesToReview,
           devicesWithoutReading,
+          manualReadingsPending,
           lastInvoice: c.invoices[0] ?? null,
           current,
         };
       }),
     );
+  }
+
+  // Billed printers read by hand (Device.manualReadings) with no typed
+  // reading inside the period: billing would count 0 pages for them, since
+  // their last reading is still the one that opened the period. The closing
+  // reading of day D is stored at the last second of D-1 (see
+  // manual-readings.service), so it lands inside the period it closes.
+  async manualReadingsMissing(customerId: string, periodStart: Date, periodEnd: Date) {
+    const devices = await this.prisma.device.findMany({
+      where: { customerId, manualReadings: true, billingExcluded: false },
+      select: { id: true, customLabel: true, name: true, serialNumber: true, host: true },
+    });
+    if (!devices.length) {
+      return [];
+    }
+    const read = await this.prisma.metric.groupBy({
+      by: ['deviceId'],
+      where: { deviceId: { in: devices.map((d) => d.id) }, collectedAt: { gt: periodStart, lte: periodEnd }, pageCount: { gt: 0 } },
+    });
+    const readIds = new Set(read.map((r) => r.deviceId));
+    return devices
+      .filter((d) => !readIds.has(d.id))
+      .map((d) => ({ id: d.id, label: d.customLabel ?? d.serialNumber ?? d.name ?? d.host }));
   }
 
   // Same computation as calculateBilling, but for an arbitrary period and
@@ -377,6 +418,9 @@ export class ContractsService {
           // entered baseline, not a real poll - see
           // Device.manualBaselineDate's schema comment.
           usedManualBaseline,
+          // Printer read by hand (Device.manualReadings) - its readings were
+          // typed in from what the customer sent, not polled by an agent.
+          manualReadings: device.manualReadings,
           // True when a hop's delta came from the engine counter because
           // the printed-pages counter itself reset that hop - a more
           // specific reason within counterReset, not a separate problem.
