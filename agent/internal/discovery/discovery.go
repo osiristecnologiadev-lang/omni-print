@@ -33,6 +33,7 @@ import (
 const (
 	oidProbeSysName     = "1.3.6.1.2.1.1.5.0"
 	oidProbePrinterName = "1.3.6.1.2.1.43.5.1.1.16.1" // only printers implement Printer-MIB
+	oidProbeLifeCount   = "1.3.6.1.2.1.43.10.2.1.4.1.1" // prtMarkerLifeCount - for printers without the name above
 )
 
 // autoDetectMaxPrefix caps how large a subnet we'll sweep automatically from
@@ -527,6 +528,22 @@ func probeHost(host string, port uint16, community string, v1 bool, timeout time
 			if name == "" {
 				if b, ok := v.Value.([]byte); ok {
 					name = strings.TrimSpace(string(b))
+				}
+			}
+		}
+	}
+	if !isPrinter {
+		// Some printers leave prtGeneralPrinterName out of their Printer-MIB
+		// but do serve the page counter - found for real 2026-12-29: an HP
+		// Color LaserJet Pro 4203 (fw 6.28) at the Cartório answered "public"
+		// with sysName only, so every sweep counted it as "not a printer",
+		// although the collector had read its counter fine when it was
+		// polled by address. Asked separately (not in the Get above) so an
+		// SNMPv1 agent's noSuchName for one OID can't fail both.
+		if r2, err2 := g.Get([]string{oidProbeLifeCount}); err2 == nil {
+			for _, v := range r2.Variables {
+				if v.Type != gosnmp.NoSuchObject && v.Type != gosnmp.NoSuchInstance && v.Type != gosnmp.Null {
+					isPrinter = true
 				}
 			}
 		}
