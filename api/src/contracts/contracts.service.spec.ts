@@ -930,3 +930,86 @@ describe('toCents', () => {
     expect(toCents(1750)).toBe(1750);
   });
 });
+
+// Real case 2026-12-29: Cartório's color HP 4203 went silent at 47 on 13/11
+// (moved IP), came back on 29/12 at 726 (18 mono / 708 color); the dealer
+// had already billed 0 -> 213 up to 27/11, recorded as a manual baseline.
+describe('manual baseline newer than the last real reading', () => {
+  let service: ContractsService;
+  let prisma: { contract: { findFirst: jest.Mock }; device: { findMany: jest.Mock }; metric: { findFirst: jest.Mock; findMany: jest.Mock } };
+  const janStart = new Date('2026-12-28T04:00:00Z');
+  const janEnd = new Date('2027-01-28T03:59:59.999Z');
+  const device4203 = {
+    id: 'dev-4203',
+    printerName: null,
+    name: 'HPBB636E',
+    host: '192.168.0.63',
+    customLabel: null,
+    serialNumber: null,
+    manualBaselineDate: new Date('2026-11-28T02:59:59Z'),
+    manualBaselinePageCount: BigInt(213),
+    colorPagePriceOverride: '0.95',
+  };
+
+  beforeEach(async () => {
+    prisma = {
+      contract: { findFirst: jest.fn().mockResolvedValue({ pricingModel: 'PER_PAGE', pricePerPageMono: '0.06', pricePerPageColor: '0.06' }) },
+      device: { findMany: jest.fn().mockResolvedValue([device4203]) },
+      metric: {
+        findFirst: jest.fn().mockResolvedValue({
+          collectedAt: new Date('2026-11-13T21:03:01Z'),
+          pageCount: BigInt(47),
+          monoPageCount: BigInt(2),
+          colorPageCount: BigInt(45),
+        }),
+        findMany: jest.fn().mockResolvedValue([
+          { collectedAt: new Date('2026-12-29T16:05:24Z'), pageCount: BigInt(726), monoPageCount: BigInt(18), colorPageCount: BigInt(708) },
+        ]),
+      },
+    };
+    const moduleRef = await Test.createTestingModule({
+      providers: [ContractsService, DevicePagesService, { provide: PrismaService, useValue: prisma }],
+    }).compile();
+    service = moduleRef.get(ContractsService);
+  });
+
+  it('resumes from the manual baseline instead of re-billing from the stale reading', async () => {
+    const result = await service.resolveBilling('t1', 'c1', janStart, janEnd);
+    expect(result.hasContract).toBe(true);
+    if (result.hasContract) {
+      const d = result.perDevice[0];
+      expect(d.pages).toBe(726 - 213);
+      expect(d.usedManualBaseline).toBe(true);
+      expect(d.startReading).toBe(213);
+      // 213 split like the first real reading (708/726 color): 208 color, 5 mono.
+      expect(d.colorPages).toBe(708 - 208);
+      expect(d.monoPages).toBe(18 - 5);
+    }
+  });
+
+  it('is ignored once a real reading newer than it exists before the period', async () => {
+    prisma.metric.findFirst.mockResolvedValue({
+      collectedAt: new Date('2027-01-27T20:00:00Z'),
+      pageCount: BigInt(1500),
+      monoPageCount: BigInt(40),
+      colorPageCount: BigInt(1460),
+    });
+    prisma.metric.findMany.mockResolvedValue([
+      { collectedAt: new Date('2027-02-20T12:00:00Z'), pageCount: BigInt(1800), monoPageCount: BigInt(50), colorPageCount: BigInt(1750) },
+    ]);
+    const result = await service.resolveBilling('t1', 'c1', new Date('2027-01-28T04:00:00Z'), new Date('2027-02-28T03:59:59.999Z'));
+    if (result.hasContract) {
+      expect(result.perDevice[0].pages).toBe(300);
+      expect(result.perDevice[0].usedManualBaseline).toBe(false);
+    }
+  });
+
+  it('never replaces a real reading when the manual date is inside the period', async () => {
+    prisma.device.findMany.mockResolvedValue([{ ...device4203, manualBaselineDate: new Date('2027-01-05T12:00:00Z') }]);
+    const result = await service.resolveBilling('t1', 'c1', janStart, janEnd);
+    if (result.hasContract) {
+      expect(result.perDevice[0].pages).toBe(726 - 47);
+      expect(result.perDevice[0].usedManualBaseline).toBe(false);
+    }
+  });
+});

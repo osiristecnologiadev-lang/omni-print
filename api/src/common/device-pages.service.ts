@@ -83,8 +83,25 @@ export class DevicePagesService {
       }),
     ]);
 
+    // A manual baseline NEWER than the last real reading before the period
+    // replaces that reading: the printer went silent for a while (moved to
+    // another IP, say) and someone recorded where billing should resume.
+    // Found for real 2026-12-29: Cartório's color 4203 was last read at 47
+    // on 13/11, came back on 29/12 at 726, and the dealer had already billed
+    // 0->213 up to 27/11 - without this the next invoice re-billed 47->213.
+    // Only up to periodStart (a later date would drop pages inside the
+    // period), and only while no newer real reading exists before
+    // periodStart - so later periods ignore it on their own, same as the
+    // original "no baseline at all" case below.
+    const manualOverridesBaseline =
+      baseline != null &&
+      device.manualBaselineDate != null &&
+      device.manualBaselinePageCount != null &&
+      device.manualBaselineDate > baseline.collectedAt &&
+      device.manualBaselineDate <= start;
+
     const sequence: Array<{ collectedAt: Date; pageCount: bigint | null; monoPageCount?: bigint | null; colorPageCount?: bigint | null }> =
-      [...(baseline ? [baseline] : []), ...inPeriod];
+      [...(baseline && !manualOverridesBaseline ? [baseline] : []), ...inPeriod];
 
     const readings = sequence.filter((m) => m.pageCount != null && Number(m.pageCount) > 0);
 
@@ -137,10 +154,11 @@ export class DevicePagesService {
     // `baseline` existing at all means the gap is already closed, for
     // either pipeline, regardless of which fields that one reading has.
     const manualBaselineValid =
-      baseline == null &&
-      device.manualBaselineDate != null &&
-      device.manualBaselinePageCount != null &&
-      device.manualBaselineDate <= end;
+      manualOverridesBaseline ||
+      (baseline == null &&
+        device.manualBaselineDate != null &&
+        device.manualBaselinePageCount != null &&
+        device.manualBaselineDate <= end);
     const manualHelpsSplit =
       manualBaselineValid &&
       (realSplitReadings.length === 0 || device.manualBaselineDate! < realSplitReadings[0].collectedAt);
@@ -158,13 +176,22 @@ export class DevicePagesService {
     let splitEndReadingAt: Date | null = null;
 
     if (useSplitPipeline) {
+      // The manual baseline is one total; split it in the same mono/color
+      // proportion as the first real reading after it. Counting it as all
+      // mono (as before) made a color printer's mono delta negative and
+      // billed every baseline page again as color (the 4203 above: 18 mono /
+      // 708 color at 726). A mono-only printer (color 0) is unchanged.
+      const manualTotal = Number(device.manualBaselinePageCount);
+      const firstSplit = realSplitReadings[0];
+      const manualColor =
+        firstSplit && firstSplit.combined > 0 ? Math.round((manualTotal * firstSplit.color) / firstSplit.combined) : 0;
       const splitReadings = manualHelpsSplit
         ? [
             {
               collectedAt: device.manualBaselineDate!,
-              mono: Number(device.manualBaselinePageCount),
-              color: 0,
-              combined: Number(device.manualBaselinePageCount),
+              mono: manualTotal - manualColor,
+              color: manualColor,
+              combined: manualTotal,
               engine: 0, // unused - see isManual handling in the loop below
               isManual: true as const,
             },
